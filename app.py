@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -8,11 +9,14 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.error import HTTPError
+from urllib.parse import quote, urlparse
+from urllib.request import Request, urlopen
 from uuid import UUID
 
 from dotenv import load_dotenv
@@ -78,6 +82,10 @@ app.config.update(
     SITE_URL=os.getenv("SITE_URL", "http://127.0.0.1:5000").rstrip("/"),
     TRUST_PROXY=env_bool("TRUST_PROXY", False),
     MAX_CONTENT_LENGTH=64 * 1024,
+    GITHUB_BACKUP_TOKEN=os.getenv("GITHUB_BACKUP_TOKEN", "").strip(),
+    GITHUB_BACKUP_REPO=os.getenv("GITHUB_BACKUP_REPO", "").strip(),
+    GITHUB_BACKUP_BRANCH=os.getenv("GITHUB_BACKUP_BRANCH", "main").strip() or "main",
+    GITHUB_BACKUP_PATH=os.getenv("GITHUB_BACKUP_PATH", "aetherlyn.sqlite3").strip().lstrip("/") or "aetherlyn.sqlite3",
 )
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -156,6 +164,213 @@ INSERT OR IGNORE INTO server_state (id, online_players, max_players) VALUES (1, 
 
 def db_path() -> Path:
     return Path(app.config["DATABASE_PATH"])
+
+
+# --- Optional off-machine SQLite persistence for hosts with an ephemeral disk -----
+# When GITHUB_BACKUP_REPO + GITHUB_BACKUP_TOKEN are set, the site restores its
+# database from a private GitHub repository on a cold start and uploads a fresh
+# snapshot after writes. This keeps Render Free (no persistent disk) usable.
+GITHUB_API = "https://api.github.com"
+_github_timer: threading.Timer | None = None
+_github_timer_lock = threading.Lock()
+_github_upload_lock = threading.Lock()
+_github_state = {"restore_ok": False, "sha": None}
+
+
+def github_backup_configured() -> bool:
+    return bool(app.config["GITHUB_BACKUP_TOKEN"] and app.config["GITHUB_BACKUP_REPO"])
+
+
+def _github_path() -> str:
+    repo = app.config["GITHUB_BACKUP_REPO"]
+    path = quote(app.config["GITHUB_BACKUP_PATH"], safe="/")
+    return f"/repos/{repo}/contents/{path}"
+
+
+def _github_request(method: str, path: str, payload: dict | None = None, timeout: int = 25):
+    headers = {
+        "Authorization": f"Bearer {app.config['GITHUB_BACKUP_TOKEN']}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "aetherlyn-site",
+    }
+    body = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(payload).encode("utf-8")
+    request = Request(GITHUB_API + path, data=body, method=method, headers=headers)
+    with urlopen(request, timeout=timeout) as response:
+        raw = response.read()
+        return response.status, (json.loads(raw.decode("utf-8")) if raw else None)
+
+
+def _github_ref() -> str:
+    return f"?ref={quote(app.config['GITHUB_BACKUP_BRANCH'])}"
+
+
+def _valid_sqlite_snapshot(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            if handle.read(16) != b"SQLite format 3\x00":
+                return False
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            row = connection.execute("PRAGMA integrity_check").fetchone()
+        finally:
+            connection.close()
+        return bool(row and row[0] == "ok")
+    except (OSError, sqlite3.Error):
+        return False
+
+
+def restore_database_from_github() -> None:
+    if not github_backup_configured():
+        return
+    destination = db_path()
+    try:
+        _status, meta = _github_request("GET", _github_path() + _github_ref())
+    except HTTPError as exc:
+        if exc.code == 404:
+            _github_state.update(restore_ok=True, sha=None)
+            log.info("github backup: no database in %s yet", app.config["GITHUB_BACKUP_REPO"])
+            return
+        log.warning("github backup: restore skipped, HTTP %s", exc.code)
+        return
+    except Exception as exc:  # network errors must never prevent the site from starting
+        log.warning("github backup: restore skipped, %s", type(exc).__name__)
+        return
+    if not isinstance(meta, dict) or not meta.get("content") or not meta.get("sha"):
+        log.warning("github backup: unexpected restore response, skipping")
+        return
+    if destination.exists() and destination.stat().st_size > 0:
+        _github_state.update(restore_ok=True, sha=meta["sha"])
+        log.info("github backup: local database found, restore skipped")
+        return
+    try:
+        raw = base64.b64decode(meta["content"])
+    except Exception as exc:
+        log.warning("github backup: invalid base64 payload, %s", type(exc).__name__)
+        return
+    temporary = destination.with_name(destination.name + ".github-restore")
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_bytes(raw)
+        if not _valid_sqlite_snapshot(temporary):
+            log.warning("github backup: downloaded database failed integrity check")
+            return
+        os.replace(temporary, destination)
+        for suffix in ("-wal", "-shm"):
+            stale = Path(str(destination) + suffix)
+            if stale.exists():
+                stale.unlink()
+        _github_state.update(restore_ok=True, sha=meta["sha"])
+        log.info("github backup: database restored (%d bytes)", len(raw))
+    finally:
+        if temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+
+
+def _database_snapshot() -> bytes | None:
+    source = db_path()
+    if not source.exists() or source.stat().st_size == 0:
+        return None
+    temporary = source.with_name(source.name + ".github-upload")
+    try:
+        if temporary.exists():
+            temporary.unlink()
+        src = sqlite3.connect(source, timeout=15)
+        dst = sqlite3.connect(temporary)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        return temporary.read_bytes()
+    finally:
+        if temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+
+
+def _refresh_github_sha() -> bool:
+    try:
+        _status, meta = _github_request("GET", _github_path() + _github_ref())
+    except HTTPError as exc:
+        if exc.code == 404:
+            _github_state["sha"] = None
+            return True
+        log.warning("github backup: sha refresh failed, HTTP %s", exc.code)
+        return False
+    except Exception as exc:
+        log.warning("github backup: sha refresh failed, %s", type(exc).__name__)
+        return False
+    if isinstance(meta, dict) and meta.get("sha"):
+        _github_state["sha"] = meta["sha"]
+        return True
+    return False
+
+
+def upload_database_to_github() -> None:
+    if not github_backup_configured() or not _github_state["restore_ok"]:
+        return
+    data = _database_snapshot()
+    if data is None:
+        return
+    if len(data) > 900_000:
+        log.error("github backup: snapshot is %d bytes, too large for the contents API", len(data))
+        return
+    encoded = base64.b64encode(data).decode("ascii")
+    with _github_upload_lock:
+        if not _github_state["restore_ok"]:
+            return
+        for _attempt in range(3):
+            payload = {
+                "message": "Update Aetherlyn database snapshot",
+                "content": encoded,
+                "branch": app.config["GITHUB_BACKUP_BRANCH"],
+            }
+            sha = _github_state.get("sha")
+            if sha:
+                payload["sha"] = sha
+            try:
+                _status, response = _github_request("PUT", _github_path(), payload, timeout=40)
+            except HTTPError as exc:
+                if exc.code in (409, 422) and _refresh_github_sha():
+                    continue
+                log.warning("github backup: upload failed, HTTP %s", exc.code)
+                return
+            except Exception as exc:
+                log.warning("github backup: upload failed, %s", type(exc).__name__)
+                return
+            content = response.get("content") if isinstance(response, dict) else None
+            if isinstance(content, dict) and content.get("sha"):
+                _github_state["sha"] = content["sha"]
+            log.info("github backup: uploaded %d bytes", len(data))
+            return
+
+
+def schedule_github_backup(delay: float = 1.5) -> None:
+    global _github_timer
+    if not github_backup_configured() or not _github_state["restore_ok"]:
+        return
+    with _github_timer_lock:
+        if _github_timer is not None:
+            _github_timer.cancel()
+        timer = threading.Timer(delay, upload_database_to_github)
+        timer.daemon = True
+        _github_timer = timer
+        timer.start()
+
+
+def commit_db() -> None:
+    """Commit the request-scoped SQLite connection and queue a remote snapshot."""
+    g.db.commit()
+    schedule_github_backup()
 
 
 def connect_db() -> sqlite3.Connection:
@@ -352,7 +567,7 @@ def issue_link_code(user_id: int) -> str:
         "UPDATE users SET link_code_hash = ?, link_code = NULL, link_expires = ? WHERE id = ?",
         (hash_link_code(code), iso(expires), user_id),
     )
-    g.db.commit()
+    commit_db()
     session["link_code"] = {"uid": user_id, "code": code, "exp": iso(expires)}
     return code
 
@@ -601,7 +816,7 @@ def login():
         session["user_id"] = user["id"]
         session.permanent = True
         g.db.execute("UPDATE users SET last_login = ? WHERE id = ?", (iso(utcnow()), user["id"]))
-        g.db.commit()
+        commit_db()
         flash("С возвращением в Aetherlyn.", "success")
         return redirect(next_url or url_for("profile"))
     return render_template("login.html", nickname="", next_url=next_url)
@@ -793,7 +1008,7 @@ def mc_link():
         """,
         (user["id"], user["nickname"], uuid, now),
     )
-    g.db.commit()
+    commit_db()
     shown = session.get("link_code")
     if isinstance(shown, dict) and shown.get("uid") == user["id"]:
         session.pop("link_code", None)
@@ -844,7 +1059,7 @@ def mc_sync():
                 now,
             ),
         )
-        g.db.commit()
+        commit_db()
         return jsonify({"ok": True, "presence": True, "updated_at": now})
     uuid = canonical_uuid(uuid)
     if not uuid:
@@ -919,7 +1134,7 @@ def mc_sync():
                 now,
             ),
         )
-    g.db.commit()
+    commit_db()
     return jsonify({"ok": True, "nickname": user["nickname"], "linked": True, "updated_at": now})
 
 
@@ -1000,6 +1215,7 @@ def server_error(_error):
     return error_page(500, "Что-то сломалось", "Сайт споткнулся о собственные руны. Мы уже смотрим, что не так.")
 
 
+restore_database_from_github()
 init_db()
 
 if __name__ == "__main__":
