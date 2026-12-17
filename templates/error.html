@@ -1,0 +1,16 @@
+﻿{% extends "base.html" %}
+{% block title %}{{ code }} — Aetherlyn{% endblock %}
+{% block body_class %}page-error{% endblock %}
+
+{% block content %}
+<section class="error-shell">
+    <span class="error-shell__code">{{ code }}</span>
+    <p class="eyebrow"><span class="eyebrow__line"></span>Сбой на слое {{ code }}</p>
+    <h1>{{ title }}</h1>
+    <p>{{ message }}</p>
+    <div class="hero__actions">
+        <a class="button button--primary" href="{{ url_for('index') }}">На главную</a>
+        <a class="button button--ghost" href="{{ url_for('leaderboard') }}">К рейтингу</a>
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,163 @@
+﻿{% extends "base.html" %}
+{% block title %}{{ user.nickname }} — профиль Aetherlyn{% endblock %}
+{% block meta_description %}Профиль игрока {{ user.nickname }} в Aetherlyn: печати, души, осколки, отчаяние и характеристики персонажа.{% endblock %}
+{% block body_class %}page-profile{% endblock %}
+
+{% block content %}
+<section class="profile-shell">
+    <div class="profile-banner reveal">
+        <div class="profile-banner__skin">
+            <img src="{{ get_avatar(user.nickname) }}" alt="Скин {{ user.nickname }}" width="144" height="144" loading="eager" decoding="async">
+            <span class="profile-banner__status {% if online_now %}is-online{% endif %}">
+                {% if not user.linked_at %}Не привязан{% elif online_now %}В сети{% else %}Не в сети{% endif %}
+            </span>
+        </div>
+        <div class="profile-banner__main">
+            <p class="eyebrow"><span class="eyebrow__line"></span>Летопись игрока</p>
+            <h1>{{ user.nickname }}</h1>
+            <p class="profile-banner__sub">
+                {% if user.linked_at %}
+                    Привязан к персонажу · {{ user.linked_at|dt }}
+                {% else %}
+                    Профиль ещё не привязан к персонажу
+                {% endif %}
+            </p>
+            <div class="profile-banner__badges">
+                <span class="badge badge--dim">Участник с {{ user.created_at|day }}</span>
+                {% if stats %}
+                    <span class="badge badge--dim">Обновлено {{ stats.updated_at|dt }}</span>
+                {% else %}
+                    <span class="badge badge--dim">Ожидает синхронизации</span>
+                {% endif %}
+                {% if season and season.premium %}
+                    <span class="badge badge--gold">Премиум-сезон</span>
+                {% endif %}
+            </div>
+        </div>
+        <div class="profile-banner__side">
+            <div class="profile-sigil">
+                <span class="profile-sigil__label">ПЕЧАТИ</span>
+                <strong><span data-countup="{{ stats.seals if stats else 0 }}">{{ stats.seals|num if stats else 0 }}</span></strong>
+                <small>Следы на камне</small>
+            </div>
+        </div>
+    </div>
+
+    {% if not user.linked_at %}
+    <div class="link-panel reveal">
+        <div class="link-panel__head">
+            <span class="link-panel__icon">⌁</span>
+            <div>
+                <h2>Привяжи персонажа</h2>
+                <p>Сайт не просит пароль от Minecraft. Войди в игру и введи код в чате — этого достаточно.</p>
+            </div>
+        </div>
+        <div class="link-panel__body">
+            {% if link_code %}
+            <div class="link-code">
+                <span>ТВОЙ КОД</span>
+                <strong data-copy="{{ link_code }}" title="Скопировать код">{{ link_code }}</strong>
+                <small>Действует 15 минут · одноразовый</small>
+            </div>
+            {% endif %}
+            <ol class="link-steps">
+                <li>Запусти Minecraft и зайди на <strong>{{ site.SERVER_ADDRESS }}</strong>.</li>
+                <li>Введи в чат: <code>/web link {{ link_code if link_code else "AETHER-XXXX-XXXX" }}</code>.</li>
+                <li>Вернись на сайт — профиль обновится автоматически.</li>
+            </ol>
+            <form method="post" action="{{ url_for('regenerate_link_code') }}" class="link-panel__form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="button button--small button--ghost" type="submit">Создать новый код</button>
+            </form>
+        </div>
+        <p class="link-panel__note">Если код истёк — создай новый. Чужой ник привязать нельзя: код сверяется с твоим персонажем. На сайте хранится только хэш кода.</p>
+    </div>
+    {% endif %}
+
+    {% if stats %}
+    <div class="stats-grid {{ 'stats-grid--five' if season else 'stats-grid--four' }} reveal">
+        <article class="stat-card stat-card--gold">
+            <span class="stat-card__label">ПЕЧАТИ</span>
+            <strong><span data-countup="{{ stats.seals }}">{{ stats.seals|num }}</span></strong>
+            <small>Следы побед над Бездной</small>
+        </article>
+        <article class="stat-card stat-card--teal">
+            <span class="stat-card__label">ДУШИ</span>
+            <strong><span data-countup="{{ stats.souls }}">{{ stats.souls|num }}</span></strong>
+            <small>Валюта тёмного пути</small>
+        </article>
+        <article class="stat-card">
+            <span class="stat-card__label">ОСКОЛКИ ДУШ</span>
+            <strong><span data-countup="{{ stats.soul_fragments }}">{{ stats.soul_fragments|num }}</span></strong>
+            <small>Материал для призыва</small>
+        </article>
+        <article class="stat-card stat-card--violet">
+            <span class="stat-card__label">ОТЧАЯНИЕ</span>
+            <strong><span data-countup="{{ '%.1f'|format(stats.despair) }}" data-decimals="1" data-suffix="%">{{ "%.1f"|format(stats.despair) }}%</span></strong>
+            <small>Чем выше — тем опаснее мир</small>
+        </article>
+        {% if season %}
+        <article class="stat-card stat-card--gold">
+            <span class="stat-card__label">СЕЗОН</span>
+            <strong><span data-countup="{{ season.tier }}">{{ season.tier }}</span><small>/100</small></strong>
+            <small>Сезон Основателей</small>
+        </article>
+        {% endif %}
+    </div>
+
+    <div class="profile-panels {{ 'profile-panels--single' if not season else '' }} reveal">
+        <section class="panel">
+            <div class="panel__head">
+                <h2>Силы персонажа</h2>
+                <span class="panel__meta">{% if stats.updated_at %}Обновлено {{ stats.updated_at|dt }}{% else %}Ещё не обновлялось{% endif %}</span>
+            </div>
+            <div class="power-list">
+                {% for label, value in [("Сила", stats.stat_strength), ("Здоровье", stats.stat_health), ("Скорость", stats.stat_speed), ("Удача", stats.stat_luck)] %}
+                <div class="power-row">
+                    <span>{{ label }}</span>
+                    <div class="power-track"><i style="--power: {{ ([value * 4, 100]|min) / 100 }}" aria-hidden="true"></i></div>
+                    <strong>{{ value }}</strong>
+                </div>
+                {% endfor %}
+            </div>
+            <div class="panel__foot">
+                <span>Боевой профиль</span>
+                <span>Синхронизируется с сервером</span>
+            </div>
+        </section>
+
+        {% if season %}
+        <section class="panel">
+            <div class="panel__head">
+                <h2>Сезон Основателей</h2>
+                <span class="panel__meta">до {{ season.ends|day }}</span>
+            </div>
+            <div class="season-block">
+                <div class="season-block__number">{{ season.tier }}<small>/100</small></div>
+                <div class="season-block__info">
+                    <strong>{{ season.xp|num }} XP</strong>
+                    <span>{% if not season.active %}Сезон завершён{% elif season.premium %}Премиум-ветка{% else %}Базовая ветка{% endif %}</span>
+                    <div class="season-progress"><i style="--power: {{ season.progress / 100 }}" aria-hidden="true"></i></div>
+                </div>
+            </div>
+            <p class="panel__text">Сезон не сбрасывает сюжет. Он добавляет отдельную дорогу наград, которая живёт до конца главы.</p>
+        </section>
+        {% endif %}
+    </div>
+    {% elif user.linked_at %}
+    <div class="empty-state reveal profile-empty">
+        <span class="empty-state__mark">◇</span>
+        <h3>Статистика ещё не пришла</h3>
+        <p>Профиль привязан. Сервер отправит печати и души при следующей синхронизации — обычно это происходит при входе в игру или по команде <code>/web stats</code>.</p>
+    </div>
+    {% endif %}
+
+    <div class="profile-actions">
+        <a class="button button--ghost" href="{{ url_for('leaderboard') }}">К рейтингу</a>
+        <form method="post" action="{{ url_for('logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="button button--ghost" type="submit">Выйти</button>
+        </form>
+    </div>
+</section>
+{% endblock %}

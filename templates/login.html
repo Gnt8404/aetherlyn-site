@@ -1,0 +1,43 @@
+﻿{% extends "base.html" %}
+{% block title %}Вход — Aetherlyn{% endblock %}
+{% block body_class %}page-auth{% endblock %}
+
+{% block content %}
+<section class="auth-shell">
+    <div class="auth-aside">
+        <p class="eyebrow"><span class="eyebrow__line"></span>Возвращение</p>
+        <h1>Тьма<br><em>узнала тебя</em></h1>
+        <p>Твои печати, души и отчаяние уже ждут. Войди, чтобы проверить, что осталось от прошлой вылазки.</p>
+        <ul class="auth-points">
+            <li><span>01</span>Печати и души</li>
+            <li><span>02</span>Место в рейтинге</li>
+            <li><span>03</span>Прогресс сезона</li>
+            <li><span>04</span>Последняя синхронизация</li>
+        </ul>
+        <div class="auth-quote">«Помнить — значит сопротивляться. Хотя бы немного».</div>
+    </div>
+    <div class="auth-card">
+        <div class="auth-card__head">
+            <span class="auth-card__rune">Ⅱ</span>
+            <div>
+                <h2>Войти в профиль</h2>
+                <p>Используй ник и пароль, созданные на сайте.</p>
+            </div>
+        </div>
+        <form method="post" action="{{ url_for('login') }}" class="form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ next_url }}">
+            <label class="field">
+                <span>Ник в Minecraft</span>
+                <input type="text" name="nickname" value="{{ nickname }}" placeholder="Axelll" autocomplete="username" required>
+            </label>
+            <label class="field">
+                <span>Пароль для сайта</span>
+                <input type="password" name="password" placeholder="Твой пароль" autocomplete="current-password" required>
+            </label>
+            <button class="button button--primary button--wide" type="submit">Войти</button>
+            <p class="form-note">Ещё нет профиля? <a href="{{ url_for('register') }}">Создать</a></p>
+        </form>
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Хроники — Aetherlyn{% endblock %}
+{% block meta_description %}Хроники Aetherlyn: обновления мира, сезоны, вайпы и записи о Бездне.{% endblock %}
+{% block body_class %}page-news{% endblock %}
+
+{% block content %}
+<section class="page-head page-head--news">
+    <p class="eyebrow"><span class="eyebrow__line"></span>Записи на стенах</p>
+    <h1>Хроники<br><em>Бездны</em></h1>
+    <p>Обновления мира, сезоны, вайпы и то, что лучше узнать до того, как оно узнает тебя.</p>
+</section>
+
+<section class="section section--news-page">
+    {% for item in news %}
+    <article class="news-entry reveal" id="{{ item.slug }}">
+        <div class="news-entry__meta">
+            <span>{{ item.tag }}</span>
+            <time datetime="{{ item.date }}">{{ item.date|day }}</time>
+        </div>
+        <h2>{{ item.title }}</h2>
+        <p class="news-entry__lead">{{ item.excerpt }}</p>
+        {% for paragraph in item.body %}<p>{{ paragraph }}</p>{% endfor %}
+    </article>
+    {% endfor %}
+</section>
+{% endblock %}

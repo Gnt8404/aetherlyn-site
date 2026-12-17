@@ -1,0 +1,22 @@
+[Unit]
+Description=Aetherlyn website (gunicorn + SQLite backups)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/aetherlyn-site
+EnvironmentFile=/opt/aetherlyn-site/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=BIND_HOST=127.0.0.1
+# Scheduled backups are handled by aetherlyn-backup.timer on a VPS.
+Environment=RUN_BACKUPS=0
+ExecStart=/bin/sh /opt/aetherlyn-site/scripts/start.sh
+Restart=always
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

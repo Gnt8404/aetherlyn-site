@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.venv
+__pycache__
+*.py[cod]
+instance
+.server-study
+*.sqlite3
+.smoke-*
+tests
+deploy
+*.log
+.pytest_cache
+.idea
+.vscode

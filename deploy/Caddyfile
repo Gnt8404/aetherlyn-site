@@ -1,0 +1,9 @@
+# Replace aetherlyn.example with the real domain and point its A/AAAA record
+# at the VPS. Caddy will obtain and renew the HTTPS certificate automatically.
+aetherlyn.example {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:5000
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    }
+}

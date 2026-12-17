@@ -1,0 +1,48 @@
+﻿{% extends "base.html" %}
+{% block title %}Создать профиль — Aetherlyn{% endblock %}
+{% block body_class %}page-auth{% endblock %}
+
+{% block content %}
+<section class="auth-shell">
+    <div class="auth-aside">
+        <p class="eyebrow"><span class="eyebrow__line"></span>Начало пути</p>
+        <h1>Оставь<br><em>своё имя</em></h1>
+        <p>Профиль на сайте — это твоя летопись в Aetherlyn. Здесь будут печати, души, отчаяние и следы каждого боя.</p>
+        <ul class="auth-points">
+            <li><span>01</span>Ник — как в Minecraft</li>
+            <li><span>02</span>Пароль — только для сайта, не от игры</li>
+            <li><span>03</span>Привязка через код в игре</li>
+            <li><span>04</span>Статистика подтянется сама</li>
+        </ul>
+        <div class="auth-quote">«Бездна не спрашивает, готов ли ты. Она просто открывает дверь».</div>
+    </div>
+    <div class="auth-card">
+        <div class="auth-card__head">
+            <span class="auth-card__rune">Ⅰ</span>
+            <div>
+                <h2>Создать профиль</h2>
+                <p>Это бесплатно и не требует пароля от Minecraft.</p>
+            </div>
+        </div>
+        <form method="post" action="{{ url_for('register') }}" class="form" novalidate>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="field">
+                <span>Ник в Minecraft</span>
+                <input type="text" name="nickname" value="{{ nickname }}" placeholder="Axelll" minlength="3" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" autocomplete="username" required>
+                <small>3–16 символов: латиница, цифры, подчёркивание.</small>
+            </label>
+            <label class="field">
+                <span>Пароль для сайта</span>
+                <input type="password" name="password" placeholder="Минимум 8 символов" minlength="8" maxlength="128" autocomplete="new-password" required>
+                <small>Не используй пароль от игрового аккаунта.</small>
+            </label>
+            <label class="field">
+                <span>Повтори пароль</span>
+                <input type="password" name="password_confirm" placeholder="Ещё раз" minlength="8" maxlength="128" autocomplete="new-password" required>
+            </label>
+            <button class="button button--primary button--wide" type="submit">Создать профиль</button>
+            <p class="form-note">Уже есть профиль? <a href="{{ url_for('login') }}">Войти</a></p>
+        </form>
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+instance/
+*.sqlite3
+.server-study/
+.pytest_cache/
+.idea/
+.vscode/
+.smoke-*/
+tests/tmp/
+tests/*.sqlite3
+tests/*.log
+*.log
+backups/

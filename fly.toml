@@ -1,0 +1,51 @@
+# Fly.io configuration for Aetherlyn (always-on single machine, no sleep).
+# One-command deploy:  sh deploy/fly.sh
+# Change `app` if this name is already taken on Fly.
+app = "aetherlyn-site"
+primary_region = "fra"
+kill_signal = "SIGTERM"
+kill_timeout = "20s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  WEB_WORKERS = "2"
+  WEB_THREADS = "4"
+  DATABASE_PATH = "/data/aetherlyn.sqlite3"
+  BACKUP_DIR = "/data/backups"
+  BACKUP_INTERVAL_SECONDS = "21600"
+  SERVER_NAME = "Aetherlyn"
+  SERVER_HOST = "107.161.154.218"
+  SERVER_PORT = "25646"
+  SERVER_ADDRESS = "107.161.154.218:25646"
+  MAX_PLAYERS = "20"
+  NEXT_WIPE_AT = "2027-04-15T00:00:00+03:00"
+  BATTLEPASS_END = "2027-05-15T23:59:59+03:00"
+  TG_URL = "https://t.me/aetherlyn"
+  TRUST_PROXY = "1"
+  COOKIE_SECURE = "1"
+
+[[mounts]]
+  source = "aetherlyn_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+    method = "GET"
+    path = "/healthz"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

@@ -1,0 +1,60 @@
+# Render Blueprint: always-on Aetherlyn website.
+# The paid 0.5 CPU / 512 MB plan (legacy name: starter) never sleeps.
+# Free instances are intentionally NOT used: they spin down and lose the SQLite disk.
+#
+# How to deploy:
+#   1. Push this folder to a GitHub/GitLab repository.
+#   2. Render Dashboard -> New -> Blueprint -> select the repository.
+#   3. Fill SITE_URL (the https://...onrender.com address Render assigns) and apply.
+#   4. Copy the generated BRIDGE_SECRET value into the plugin config:
+#      plugins/AetherlynBridge/config.yml -> bridge-secret
+services:
+  - type: web
+    name: aetherlyn-site
+    runtime: python
+    plan: 0.5c-512mb
+    region: frankfurt
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: sh scripts/start.sh
+    healthCheckPath: /healthz
+    disk:
+      name: aetherlyn-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: BRIDGE_SECRET
+        generateValue: true
+      - key: DATABASE_PATH
+        value: /var/data/aetherlyn.sqlite3
+      - key: BACKUP_DIR
+        value: /var/data/backups
+      - key: SITE_URL
+        sync: false
+      - key: SERVER_NAME
+        value: Aetherlyn
+      - key: SERVER_HOST
+        value: 107.161.154.218
+      - key: SERVER_PORT
+        value: "25646"
+      - key: SERVER_ADDRESS
+        value: 107.161.154.218:25646
+      - key: MAX_PLAYERS
+        value: "20"
+      - key: NEXT_WIPE_AT
+        value: "2027-04-15T00:00:00+03:00"
+      - key: BATTLEPASS_END
+        value: "2027-05-15T23:59:59+03:00"
+      - key: TG_URL
+        value: https://t.me/aetherlyn
+      - key: TRUST_PROXY
+        value: "1"
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: WEB_WORKERS
+        value: "1"
+      - key: WEB_THREADS
+        value: "4"
+      - key: BACKUP_INTERVAL_SECONDS
+        value: "21600"
