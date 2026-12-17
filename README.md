@@ -9,6 +9,10 @@ Minecraft-нику, печати/души/отчаяние, таблица ли�
 угольками, аккуратные анимации появления и reveal-секций, адаптивная вёрстка
 от 320 px.
 
+**Живой сайт:** <https://aetherlyn-site.onrender.com> (Render Free, Frankfurt).
+Исходники: <https://github.com/Gnt8404/aetherlyn-site>. Детали эксплуатации —
+в [DEPLOY.md](DEPLOY.md).
+
 ## Что работает
 
 - Регистрация по игровому нику и паролю сайта (пароль не связан с LoginTo).
@@ -27,6 +31,9 @@ Minecraft-нику, печати/души/отчаяние, таблица ли�
   Подпись считается от `timestamp.nonce.raw_body`, есть защита от повторов.
 - Автоматические резервные копии SQLite: перед миграциями и по расписанию
   (`scripts/backup_db.py`, ротация, проверка `quick_check`).
+- Внешний снимок SQLite в приватном GitHub-репозитории (`GITHUB_BACKUP_*`):
+  нужен для Render Free, где локальный диск стирается при сне/деплое. Снимок
+  загружается после пользовательских записей и восстанавливается при старте.
 
 Анимации: появление страницы, scroll-reveal через `IntersectionObserver`,
 параллакс орба, прогресс скролла, hover-подъём карточек, плавное мобильное
@@ -96,6 +103,8 @@ $env:BASE_URL = "http://127.0.0.1:5055"
 | `PORT`, `BIND_HOST` | адрес, который слушает gunicorn (см. `scripts/start.sh`) |
 | `WEB_WORKERS`, `WEB_THREADS` | параметры gunicorn |
 | `RUN_BACKUPS`, `BACKUP_INTERVAL_SECONDS`, `BACKUP_KEEP` | фоновые бэкапы SQLite |
+| `GITHUB_BACKUP_TOKEN` | GitHub-токен (Contents read/write) для внешнего снимка SQLite; пусто — выключено |
+| `GITHUB_BACKUP_REPO`, `GITHUB_BACKUP_BRANCH`, `GITHUB_BACKUP_PATH` | приватный репозиторий, ветка и путь снимка (по умолчанию `main`, `aetherlyn.sqlite3`) |
 
 `.env` не коммитится. Pterodactyl API используется только для первичного
 изучения сервера и сайту для работы не нужен; его ключей в проекте нет.
@@ -147,8 +156,15 @@ $env:BASE_URL = "http://127.0.0.1:5055"
 
 Подробно — в `DEPLOY.md`. Коротко:
 
-- **Render Blueprint** — `render.yaml`, всегда включённый платный план
-  `0.5c-512mb` (это бывший Starter, не free), диск `/var/data`;
+- **Сейчас: Render Free** — <https://aetherlyn-site.onrender.com>. Бесплатный
+  инстанс засыпает после 15 минут простоя, а его локальный диск обнуляется.
+  Поэтому SQLite сохраняется в приватном `Gnt8404/aetherlyn-data` и
+  восстанавливается при холодном старте; `.github/workflows/keepalive.yml`
+  пингует `/healthz` каждые 10 минут. Гарантий always-on у Free нет — это
+  компромисс без привязанной карты.
+- **Render paid + диск** — когда появится карта: план `0.5c-512mb`, диск
+  1 GB в `/var/data`, `DATABASE_PATH=/var/data/aetherlyn.sqlite3`,
+  `RUN_BACKUPS=1` (шаги в `DEPLOY.md`, раздел 2.2).
 - **Fly.io** — `sh deploy/fly.sh` + `fly.toml`, машина без остановки;
 - **Railway** — `railway.json`, диск `/data`;
 - **VPS** — `deploy/aetherlyn-site.service`, `deploy/Caddyfile`,
@@ -157,7 +173,8 @@ $env:BASE_URL = "http://127.0.0.1:5055"
   HTTPS-прокси).
 
 Везде используется `gunicorn` через `scripts/start.sh`, healthcheck
-`/healthz`, постоянный диск для SQLite и автоматические бэкапы.
+`/healthz`, постоянный диск для SQLite и автоматические бэкапы (на текущем
+Free-инстансе — внешний снимок в GitHub).
 
 ## Безопасность
 
@@ -181,8 +198,11 @@ $env:BASE_URL = "http://127.0.0.1:5055"
   периодическая синхронизация).
 - Скины — внешний MC-Heads; при недоступности сервиса используется локальный
   fallback-аватар.
-- Бэкапы SQLite лежат рядом с базой; для защиты от потери сервера копируйте их
-  в отдельное хранилище (см. `DEPLOY.md`).
+- Бэкапы SQLite лежат рядом с базой; на текущем Render Free дополнительно
+  действует внешний снимок в приватном GitHub-репозитории. При переезде на
+  платный диск/S3 настройте отдельное хранилище (см. `DEPLOY.md`).
+- Render Free может перезапустить инстанс сам; после рестарта первый запрос
+  поднимает базу из GitHub-снимка (это занимает несколько секунд).
 
 ## Структура
 
@@ -203,10 +223,11 @@ aetherlyn-site/
 │   ├── Caddyfile              HTTPS-прокси
 │   └── aetherlyn-backup.*     таймер ежедневных бэкапов
 ├── tests/                     smoke- и браузерный тесты, скриншоты
+├── .github/workflows/keepalive.yml  пинг /healthz каждые 10 минут (Render Free)
 ├── requirements.txt
 ├── Dockerfile
 ├── docker-compose.yml
-├── render.yaml                Render Blueprint (always-on)
+├── render.yaml                Render Blueprint (текущий Free + GitHub-снимки)
 ├── fly.toml                   Fly.io
 ├── railway.json               Railway
 ├── .env.example

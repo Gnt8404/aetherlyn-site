@@ -1,22 +1,51 @@
-# Деплой Aetherlyn (24/7, HTTPS)
+# Деплой Aetherlyn (HTTPS, живой адрес)
 
-Цель: сайт работает круглосуточно, не засыпает, держит SQLite на постоянном
-диске, отвечает по HTTPS, сам перезапускается после сбоя и делает резервные
-копии.
+## Текущий деплой — 17.12.2026
+
+| Что | Где |
+|---|---|
+| Публичный URL | <https://aetherlyn-site.onrender.com> |
+| Render service | `srv-dchsr3pksfps73acaulg`, Frankfurt, план **Free** |
+| Исходники сайта | <https://github.com/Gnt8404/aetherlyn-site> (ветка `main`) |
+| Внешняя БД | приватный репозиторий `Gnt8404/aetherlyn-data`, файл `aetherlyn.sqlite3` |
+| Keep-alive | `.github/workflows/keepalive.yml` — пинг `/healthz` каждые 10 минут |
+
+Сервис создан через Render API, потому что в аккаунте Render нет привязанной
+карты: платный план `0.5c-512mb` с постоянным диском API отклоняет с `402
+Payment Required`. Поэтому выбрана рабочая схема на Free:
+
+1. SQLite после каждой записи (регистрация, вход, привязка, синхронизация)
+   снимается через SQLite Backup API и выгружается в приватный GitHub-репозиторий.
+2. При холодном старте / рестарте Render локальный диск пуст — сайт скачивает
+   последний снимок из GitHub, проверяет `PRAGMA integrity_check` и стартует с ним.
+3. GitHub Actions пингует `/healthz`, чтобы инстанс не засыпал от простоя.
+
+Ограничения Free, которые нельзя убрать без оплаты: Render может всё равно
+перезапустить инстанс, 750 free-часов в месяц и холодный старт около минуты,
+если инстанс всё-таки уснул. Внешний бэкап в GitHub сохраняет данные в этих
+случаях. Для гарантированного always-on нужна карта и платный план — см.
+раздел 2.
+
+Проверено на живом сервисе 17.12.2026: регистрация → вход → профиль → код
+привязки → подписанный `/api/mc/link` → `/api/mc/sync` → рейтинг. После
+рестарта Render аккаунт восстанавливается из GitHub-снимка. Тестовый аккаунт
+после проверки удалён, боевая база пуста.
 
 Готовые варианты в репозитории:
 
 | Вариант | Файлы | Когда выбирать |
 |---|---|---|
-| Render Blueprint | `render.yaml` | самый простой управляемый always-on |
+| Render Free + GitHub-снимки | `render.yaml`, `.github/workflows/keepalive.yml` | текущий живой деплой, без карты |
+| Render Blueprint (paid) | `render.yaml` + правки из раздела 2 | нужен гарантированный always-on и диск |
 | Fly.io | `fly.toml`, `deploy/fly.sh` | деплой одной командой из терминала |
 | Railway | `railway.json`, `Dockerfile` | если уже есть аккаунт Railway |
 | VPS | `deploy/aetherlyn-site.service`, `deploy/Caddyfile`, `deploy/aetherlyn-backup.timer` | полный контроль, свой домен |
 | Docker Compose | `Dockerfile`, `docker-compose.yml` | локальный сервер или свой VPS |
 
-**Free-тариф Render не подходит:** бесплатный web-сервис засыпает после
-простоя и теряет локальный диск. В `render.yaml` жёстко указан платный
-always-on план.
+**Free-тариф Render сам по себе не подходит** для always-on: сервис засыпает
+после простоя и теряет локальный диск. В текущем деплое это компенсировано
+внешним снимком SQLite в GitHub и keep-alive workflow; платный план остаётся
+рекомендуемым, когда появится карта.
 
 ## 0. Что не делать
 
@@ -43,40 +72,56 @@ always-on план.
 `NEXT_WIPE_AT` и `BATTLEPASS_END` — ISO 8601 с часовым поясом, например
 `2027-04-15T00:00:00+03:00`.
 
-## 2. Render Blueprint (рекомендуется, always-on)
+## 2. Render: текущий Free-режим и переключение на платный always-on
 
-1. Залейте содержимое `aetherlyn-site` в GitHub/GitLab (можно отдельным
-   репозиторием). `.env` и `instance/` должны остаться вне git.
-2. Render Dashboard → **New → Blueprint** → выберите репозиторий. Render
-   прочитает `render.yaml`.
-3. Проверьте, что создаётся web-сервис `aetherlyn-site` с планом
-   `0.5c-512mb` (0.5 CPU / 512 MB; прежнее имя — Starter, это платный
-   always-on тариф, не free), регион `frankfurt` и диск `aetherlyn-data`
-   1 GB в `/var/data`.
-4. Render попросит заполнить `SITE_URL` (переменная с `sync: false`) — укажите
-   будущий адрес `https://<имя-сервиса>.onrender.com` или свой домен.
-   Остальные переменные уже прописаны в `render.yaml`:
-   `DATABASE_PATH=/var/data/aetherlyn.sqlite3`, `BACKUP_DIR=/var/data/backups`,
-   `TRUST_PROXY=1`, `COOKIE_SECURE=1`, адрес сервера, даты, слоты.
-5. Apply. Render установит зависимости, запустит `sh scripts/start.sh`,
-   проверит `/healthz` и через несколько минут выдаст HTTPS-адрес.
-6. В Dashboard → Environment скопируйте сгенерированный `BRIDGE_SECRET` в
-   `config.yml` моста. `SECRET_KEY` никому не показывайте.
-   (Если значение скрыто, просто задайте новый `BRIDGE_SECRET` вручную и
-   продублируйте его в мосте.)
-7. Проверьте:
-   - `https://<адрес>/healthz` → `{"ok":true,...}`;
-   - регистрация → вход → профиль → код привязки;
-   - `/web link` и `/web stats` из игры;
-   - в Render у сервиса нет сна/остановки по простою.
+### 2.1. Как устроен текущий Free-деплой
 
-Диск Render сохраняет `instance`-данные (SQLite и бэкапы) между деплоями.
-Для своей базы можно один раз скачать копию через Render Shell:
+- `render.yaml` описывает именно Free-схему: `plan: free`, без диска,
+  `DATABASE_PATH=/opt/render/project/src/instance/aetherlyn.sqlite3`,
+  `RUN_BACKUPS=0`.
+- В Environment сервиса должны быть заданы:
+  `GITHUB_BACKUP_TOKEN` (fine-grained token с правом Contents read/write
+  только на приватный репозиторий `Gnt8404/aetherlyn-data`),
+  `GITHUB_BACKUP_REPO=Gnt8404/aetherlyn-data`,
+  `GITHUB_BACKUP_BRANCH=main`, `GITHUB_BACKUP_PATH=aetherlyn.sqlite3`.
+- При старте `restore_database_from_github()` скачивает снимок из GitHub, если
+  локальной БД нет. После записи в БД `commit_db()` планирует выгрузку свежего
+  снимка через SQLite Backup API. Если GitHub временно недоступен, сайт
+  продолжает работать локально; ошибка пишется в лог без секретов.
+- `.github/workflows/keepalive.yml` раз в 10 минут запрашивает
+  `https://aetherlyn-site.onrender.com/healthz`. Это снижает вероятность сна,
+  но не заменяет платный always-on.
+- Как проверить персистентность: создать аккаунт на сайте, убедиться, что в
+  `Gnt8404/aetherlyn-data` появился коммит «Update Aetherlyn database
+  snapshot», затем Render → Manual Deploy / Restart и войти тем же аккаунтом.
+- Резервная копия — это сам файл `aetherlyn.sqlite3` в приватном репозитории.
+  Скачать его можно через GitHub API или `git clone`; для ручного восстановления
+  положите файл в `instance/aetherlyn.sqlite3` до старта процесса.
 
-```bash
-python scripts/backup_db.py
-# затем скачать файл из /var/data/backups/ (Render File Explorer / Shell)
-```
+### 2.2. Если появилась карта: включить платный always-on
+
+1. В Render Dashboard откройте сервис `aetherlyn-site` → **Settings → Plan** →
+   выберите платный план (0.5 CPU / 512 MB, прежнее имя Starter) и добавьте
+   способ оплаты.
+2. Создайте диск: **Settings → Disks** → `aetherlyn-data`, 1 GB, mount path
+   `/var/data` (либо примените Blueprint с блоком `disk` из комментариев в
+   `render.yaml`).
+3. В Environment задайте:
+   `DATABASE_PATH=/var/data/aetherlyn.sqlite3`,
+   `BACKUP_DIR=/var/data/backups`,
+   `RUN_BACKUPS=1`.
+4. Сделайте Manual Deploy. Перенесите текущую базу из GitHub-снимка в
+   `/var/data/aetherlyn.sqlite3` (можно временно оставить `GITHUB_BACKUP_*`
+   включёнными на первый старт — сайт сам восстановит базу, затем переменные
+   можно убрать).
+5. После переезда на постоянный диск `GITHUB_BACKUP_*` можно оставить как
+   дополнительную off-site копию: она не мешает. Keep-alive workflow можно
+   удалить — платный инстанс не засыпает.
+
+При деплое через **New → Blueprint** Render запросит `SITE_URL` и
+`GITHUB_BACKUP_TOKEN` (переменные с `sync: false`). Если Blueprint создаст
+сервис с другим именем, пропишите фактический адрес в `SITE_URL`, а также в
+`plugins/AetherlynBridge/config.yml`.
 
 ## 3. Fly.io — одной командой
 
@@ -270,7 +315,10 @@ server {
 | `COOKIE_SECURE` | нет | `1` на HTTPS (обязательно в продакшене) |
 | `PORT`, `BIND_HOST` | нет | адрес gunicorn для `scripts/start.sh` |
 | `WEB_WORKERS`, `WEB_THREADS`, `WEB_TIMEOUT` | нет | параметры gunicorn |
-| `RUN_BACKUPS` | нет | `1` — фоновый цикл бэкапов внутри `start.sh`; на VPS с таймером `0` |
+| `RUN_BACKUPS` | нет | `1` — фоновый цикл бэкапов внутри `start.sh`; на VPS с таймером `0`, на Render Free `0` |
+| `GITHUB_BACKUP_TOKEN` | для Render Free | GitHub-токен с Contents read/write только на приватный репозиторий снимков; пусто — функция выключена |
+| `GITHUB_BACKUP_REPO` | для Render Free | `владелец/репозиторий` для внешнего снимка SQLite |
+| `GITHUB_BACKUP_BRANCH`, `GITHUB_BACKUP_PATH` | нет | ветка и путь файла в репозитории снимков (по умолчанию `main`, `aetherlyn.sqlite3`) |
 
 `FLASK_DEBUG` в продакшене должен быть `0`. Сайт не зависит от Pterodactyl
 API: ключи панели в его окружение не попадают.
@@ -278,7 +326,10 @@ API: ключи панели в его окружение не попадают.
 ## 8. Обновление сайта
 
 - Render/Fly/Railway: `git push` (Render), `sh deploy/fly.sh` (Fly),
-  пересборка из репозитория (Railway). Постоянный диск не стирается.
+  пересборка из репозитория (Railway). На платном Render, Fly и Railway
+  постоянный диск не стирается. На текущем Render Free локальный диск при
+  деплое обнуляется, но сайт поднимает SQLite из GitHub-снимка; не отключайте
+  `GITHUB_BACKUP_*`, пока не переедете на платный план с диском.
 - VPS: `git pull && .venv/bin/pip install -r requirements.txt`, затем
   `systemctl restart aetherlyn-site`.
 - Docker: `docker compose up -d --build`.
@@ -313,18 +364,34 @@ curl -fsS http://127.0.0.1:5000/healthz
 (например, `rclone sync` по cron/systemd timer). Не кладите копии в публичный
 git.
 
+На текущем Render Free внешняя копия уже работает через `GITHUB_BACKUP_*`:
+файл `aetherlyn.sqlite3` в приватном `Gnt8404/aetherlyn-data` обновляется после
+пользовательских записей. Это одновременно и восстановление после холодного
+старта, и off-site копия. Для ручного восстановления скачайте файл из GitHub и
+подмените `instance/aetherlyn.sqlite3` (или дождитесь рестарта — при пустом
+диске сайт сам подтянет снимок).
+
 ## 10. Плагин AetherlynBridge 2.0.0
 
-Готовый jar: `../aetherlyn-bridge/target/AetherlynBridge-2.0.0.jar`.
+Готовый jar: `../aetherlyn-bridge/target/AetherlynBridge-2.0.0.jar`
+(Paper 1.21.11, байткод Java 21). Он собран 17.12.2026 с боевыми
+`site-url: "https://aetherlyn-site.onrender.com"` и `bridge-secret` внутри
+встроенного `config.yml`, поэтому для текущего сайта его можно загрузить
+как есть. Jar содержит секрет — не публикуйте его. При пересборке из
+исходников впишите секрет заново (в исходнике `config.yml` стоит заглушка).
+На сервер jar **не загружался**, сервер **не перезапускался**.
 
-1. Загрузите jar в `plugins/` Minecraft-сервера.
+1. Загрузите jar в `plugins/` Minecraft-сервера (старый
+   `AetherlynBridge-1.0.0.jar`, если он там есть, удалите).
 2. **Один раз** перезапустите сервер — Paper не загружает новый плагин на лету.
    Без прямой просьбы владельца сервера рестарт не делайте.
-3. В `plugins/AetherlynBridge/config.yml` укажите:
+3. Если на сервере уже есть `plugins/AetherlynBridge/config.yml` от прошлой
+   версии — проверьте, что там актуальные значения (при пустом каталоге Paper
+   создаст файл из jar):
 
    ```yaml
-   site-url: "https://<ваш-сайт>"
-   bridge-secret: "<тот же BRIDGE_SECRET, что у сайта>"
+   site-url: "https://aetherlyn-site.onrender.com"
+   bridge-secret: "<BRIDGE_SECRET из Render → aetherlyn-site → Environment>"
    sync-interval-seconds: 60
    request-timeout-seconds: 10
    max-players: 0
@@ -369,8 +436,10 @@ git.
 - [ ] `.env` не попал в git и не отдаётся веб-сервером.
 - [ ] `COOKIE_SECURE=1`, HTTPS работает, HTTP редиректит на HTTPS.
 - [ ] `TRUST_PROXY=1` только за известным прокси/платформой.
-- [ ] Постоянный диск подключён, БД лежит на нём.
-- [ ] `/healthz` отвечает снаружи по HTTPS.
+- [ ] Постоянный диск подключён, БД лежит на нём — **или** (как на текущем
+      Render Free) настроен и проверен внешний снимок `GITHUB_BACKUP_*`.
+- [ ] `/healthz` отвечает снаружи по HTTPS (<https://aetherlyn-site.onrender.com/healthz>).
+- [ ] GitHub Actions keep-alive включён и хотя бы раз отработал (Render Free).
 - [ ] Регистрация → вход → профиль → код привязки → `/web link` →
       `/web stats` проходят на реальном сервере.
 - [ ] Профиль показывает скин, печати, души, отчаяние, характеристики.
@@ -379,4 +448,9 @@ git.
 - [ ] `NEXT_WIPE_AT` — реальная дата, а не пример.
 - [ ] Бэкап создаётся и проверен (`PRAGMA quick_check` = ok).
 - [ ] Внешняя копия бэкапов настроена.
+- [ ] Проверено восстановление после рестарта Render Free (аккаунт на месте).
+- [ ] Тестовые аккаунты удалены, боевая база чистая.
 - [ ] Pterodactyl-ключ перевыпущен, в проекте его нет.
+- [ ] Render/GitHub-токены, использованные для деплоя, перевыпущены или
+      ограничены минимальными правами; `GITHUB_BACKUP_TOKEN` — только
+      Contents read/write на приватный репозиторий снимков.

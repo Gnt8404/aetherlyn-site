@@ -1,35 +1,51 @@
-# Render Blueprint: always-on Aetherlyn website.
-# The paid 0.5 CPU / 512 MB plan (legacy name: starter) never sleeps.
-# Free instances are intentionally NOT used: they spin down and lose the SQLite disk.
+# Render Blueprint for the current Aetherlyn deployment on Render Free.
 #
-# How to deploy:
-#   1. Push this folder to a GitHub/GitLab repository.
-#   2. Render Dashboard -> New -> Blueprint -> select the repository.
-#   3. Fill SITE_URL (the https://...onrender.com address Render assigns) and apply.
-#   4. Copy the generated BRIDGE_SECRET value into the plugin config:
-#      plugins/AetherlynBridge/config.yml -> bridge-secret
+# The live service (srv-dchsr3pksfps73acaulg, Frankfurt) runs on the Free plan:
+#   https://aetherlyn-site.onrender.com
+#
+# Free web services sleep after 15 minutes without traffic and lose their local
+# disk on sleep, restart and deploy. To keep data, the app restores SQLite from
+# a private GitHub repository on a cold start and uploads a snapshot after
+# writes (GITHUB_BACKUP_* below). .github/workflows/keepalive.yml pings the
+# health endpoint every 10 minutes. Free instances also have 750 hours/month.
+#
+# Guaranteed always-on needs a card and the paid plan. To switch:
+#   - plan: 0.5c-512mb
+#   - add a disk: {name: aetherlyn-data, mountPath: /var/data, sizeGB: 1}
+#   - DATABASE_PATH: /var/data/aetherlyn.sqlite3
+#   - BACKUP_DIR: /var/data/backups
+#   - RUN_BACKUPS: "1" (and remove GITHUB_BACKUP_* if you do not want off-site copies)
+#
+# Deploying this Blueprint requires a GitHub/GitLab connection in Render.
+# SITE_URL and GITHUB_BACKUP_TOKEN are asked during setup (sync: false).
 services:
   - type: web
     name: aetherlyn-site
     runtime: python
-    plan: 0.5c-512mb
+    plan: free
     region: frankfurt
     buildCommand: pip install --no-cache-dir -r requirements.txt
     startCommand: sh scripts/start.sh
     healthCheckPath: /healthz
-    disk:
-      name: aetherlyn-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: SECRET_KEY
         generateValue: true
       - key: BRIDGE_SECRET
         generateValue: true
       - key: DATABASE_PATH
-        value: /var/data/aetherlyn.sqlite3
+        value: /opt/render/project/src/instance/aetherlyn.sqlite3
       - key: BACKUP_DIR
-        value: /var/data/backups
+        value: /opt/render/project/src/instance/backups
+      - key: RUN_BACKUPS
+        value: "0"
+      - key: GITHUB_BACKUP_TOKEN
+        sync: false
+      - key: GITHUB_BACKUP_REPO
+        value: Gnt8404/aetherlyn-data
+      - key: GITHUB_BACKUP_BRANCH
+        value: main
+      - key: GITHUB_BACKUP_PATH
+        value: aetherlyn.sqlite3
       - key: SITE_URL
         sync: false
       - key: SERVER_NAME
